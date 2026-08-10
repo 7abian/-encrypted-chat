@@ -1,0 +1,15 @@
+app = "encrypted-chat-app"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[[services]]
+  protocol = "tcp"
+  internal_port = 3000
+  ports = [{ port = 443, handlers = ["tls", "http"] }, { port = 80, handlers = ["http"] }]
+
+  [[services.http_checks]]
+    path = "/"
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "10s"

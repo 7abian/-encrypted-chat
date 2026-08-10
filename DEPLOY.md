@@ -1,22 +1,57 @@
-# Encrypted Chat - Deploy to Render.com
+# Encrypted Chat - Deploy to Fly.io
 
-## 一键部署
+## 前置准备
 
-1. 把项目推送到 GitHub（公开或私有仓库）
-2. 打开 [render.com](https://render.com) 注册账号（GitHub 登录即可，无需信用卡）
-3. 点击 **New + → Web Service**
-4. 连接你的 GitHub 仓库
-5. Render 会自动读取 `render.yaml` 配置
-6. 点击 **Apply** 等待部署完成（约 3-5 分钟）
-7. 获取你的公网 URL（如 `https://encrypted-chat.onrender.com`）
-8. 手机和 PC 都打开这个 URL 即可使用
+Fly.io 需要信用卡注册（免费额度够用，不会扣费）。
 
-## 防止免费套餐休眠
+## 部署步骤
 
-Render 免费套餐在 15 分钟无流量后会休眠（唤醒需 30-60 秒）。
+### 1. 安装 Flyctl CLI
 
-**解决方法**：注册 [cron-job.org](https://cron-job.org)（免费），创建一个每 10 分钟访问一次你 URL 的定时任务，保持服务始终在线。
+打开 PowerShell（管理员）：
+```powershell
+iwr https://fly.io/install.ps1 -useb | iex
+```
+
+### 2. 注册 / 登录
+
+```bash
+flyctl auth signup
+# 或已有账号：
+flyctl auth login
+```
+
+### 3. 部署
+
+```bash
+cd "项目目录"
+flyctl launch
+```
+
+- 当提示 `copy existing configuration` → 选 **yes**（会自动读取 fly.toml）
+- 当提示 `deploy now` → 选 **yes**
+- 等待 3-5 分钟构建完成
+
+### 4. 获取公网 URL
+
+```bash
+flyctl open
+```
+
+会打开 `https://encrypted-chat-app.fly.dev`，手机和 PC 都打开这个 URL 即可使用。
+
+## 后续更新
+
+修改代码后重新部署：
+```bash
+git add . && git commit -m "update"
+flyctl deploy
+```
 
 ## 自定义域名（可选）
 
-在 Render Dashboard → Settings → Custom Domains 中添加你自己的域名。
+```bash
+flyctl certs create your-domain.com
+```
+
+然后在 DNS 添加 CNAME 记录指向 `encrypted-chat-app.fly.dev`。
