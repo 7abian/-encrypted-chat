@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: encrypted-chat
+    name: encrypted-chat-app
     env: node
     buildCommand: |
       cd client && npm install && npm run build && cd ../server && npm install
