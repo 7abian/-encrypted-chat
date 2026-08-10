@@ -112,18 +112,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 })
 
 // ====== WebSocket（挂在 /ws 路径）======
-const wss = new WebSocketServer({ noServer: true })
-
-server.on('upgrade', (req, socket, head) => {
-  const url = req.url || ''
-  if (url === '/ws' || url.startsWith('/ws?') || url.startsWith('/ws/')) {
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, req)
-    })
-  } else {
-    socket.destroy()
-  }
-})
+const wss = new WebSocketServer({ server, path: '/ws' })
 
 wss.on('connection', (ws: WebSocket) => {
   console.log('📡 新 WebSocket 连接')
