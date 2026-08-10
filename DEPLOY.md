@@ -1,57 +1,30 @@
-# Encrypted Chat - Deploy to Fly.io
+# Encrypted Chat - Deploy to Glitch
 
-## 前置准备
+## 部署
 
-Fly.io 需要信用卡注册（免费额度够用，不会扣费）。
+1. 登录 [glitch.com](https://glitch.com)
+2. 右上角 **New Project** → **Import from GitHub**
+3. 粘贴仓库地址: `https://github.com/7abian/-encrypted-chat`
+4. 点击 **Import**
+5. Glitch 自动运行 `npm start`，完成后会显示你的项目 URL
 
-## 部署步骤
+## 查看 URL
 
-### 1. 安装 Flyctl CLI
+项目页面顶部 → **Share** → 复制链接（如 `https://encrypted-chat.glitch.me`）
 
-打开 PowerShell（管理员）：
-```powershell
-iwr https://fly.io/install.ps1 -useb | iex
-```
+手机和 PC 都打开这个 URL 即可使用。
 
-### 2. 注册 / 登录
+## 防止休眠
 
-```bash
-flyctl auth signup
-# 或已有账号：
-flyctl auth login
-```
+Glitch 免费项目在 5 分钟无流量后会休眠。
 
-### 3. 部署
+**解决方法**: 去 [cron-job.org](https://cron-job.org) 创建免费定时任务，每 **4 分钟** GET 一次你的 URL。
 
-```bash
-cd "项目目录"
-flyctl launch
-```
+## 更新代码
 
-- 当提示 `copy existing configuration` → 选 **yes**（会自动读取 fly.toml）
-- 当提示 `deploy now` → 选 **yes**
-- 等待 3-5 分钟构建完成
-
-### 4. 获取公网 URL
-
-```bash
-flyctl open
-```
-
-会打开 `https://encrypted-chat-app.fly.dev`，手机和 PC 都打开这个 URL 即可使用。
-
-## 后续更新
-
-修改代码后重新部署：
 ```bash
 git add . && git commit -m "update"
-flyctl deploy
+git push
 ```
 
-## 自定义域名（可选）
-
-```bash
-flyctl certs create your-domain.com
-```
-
-然后在 DNS 添加 CNAME 记录指向 `encrypted-chat-app.fly.dev`。
+然后在 Glitch 项目页 → **Tools** → **Import and Export** → **Import from GitHub** 重新导入。
