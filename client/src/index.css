@@ -1,0 +1,114 @@
+@import "tailwindcss";
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  /* 移动端优化 */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+}
+
+/* iOS 安全区域适配 */
+#root {
+  min-height: 100vh;
+  min-height: 100dvh; /* 动态视口高度（Safari 地址栏折叠时自动调整） */
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* dvh 回退：如果不支持 dvh，用 -webkit-fill-available */
+@supports not (height: 100dvh) {
+  #root {
+    min-height: -webkit-fill-available;
+  }
+}
+
+/* 移动端触摸反馈优化 */
+@media (hover: none) and (pointer: coarse) {
+  button {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:active {
+    transform: scale(0.97);
+    transition: transform 0.1s;
+  }
+
+  input, textarea {
+    font-size: 16px; /* 防止 iOS 自动缩放 */
+  }
+}
+
+/* 禁用移动端长按选择 */
+.no-select {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* ====== 小屏手机适配（宽度 < 380px）====== */
+@media (max-width: 380px) {
+  /* 缩小安全号码字体，防止溢出 */
+  .identity-safety-number {
+    font-size: 0.625rem;
+    letter-spacing: 0.05em;
+  }
+  /* 文件消息气泡更紧凑 */
+  .file-msg-bubble {
+    max-width: 90% !important;
+  }
+}
+
+/* PWA 安装提示 */
+.pwa-install-prompt {
+  animation: slideUp 0.3s ease-out;
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes typing-bounce {
+  0%, 60%, 100% { transform: translateY(0); }
+  30% { transform: translateY(-4px); }
+}
+
+.animate-fade-in {
+  animation: fade-in 0.3s ease-out;
+}
+
+/* 打字指示器 */
+.typing-dots {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.typing-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background-color: #9ca3af;
+  animation: typing-bounce 1.4s infinite ease-in-out;
+}
+
+.typing-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.typing-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}

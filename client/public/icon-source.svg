@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- �o -->
+  <rect width="512" height="512" rx="110" fill="#4f46e5"/>
+  
+  <!-- �;S -->
+  <rect x="180" y="240" width="152" height="140" rx="12" fill="#fff"/>
+  
+  <!-- c -->
+  <path d="M 200,240 L 200,180 Q 200,120 256,120 Q 312,120 312,180 L 312,240" 
+        stroke="#fff" stroke-width="32" fill="none" stroke-linecap="round"/>
+  
+  <!-- �T -->
+  <circle cx="256" cy="295" r="18" fill="#4f46e5"/>
+  <rect x="246" y="295" width="20" height="45" rx="4" fill="#4f46e5"/>
+  
+  <!-- ���	 -->
+  <path d="M 120,256 Q 100,256 100,240 Q 100,224 120,224" 
+        stroke="#fff" stroke-width="12" fill="none" stroke-linecap="round" opacity="0.7"/>
+  <path d="M 100,256 Q 75,256 75,240 Q 75,224 100,224" 
+        stroke="#fff" stroke-width="10" fill="none" stroke-linecap="round" opacity="0.5"/>
+  
+  <!-- ���	 -->
+  <path d="M 392,256 Q 412,256 412,240 Q 412,224 392,224" 
+        stroke="#fff" stroke-width="12" fill="none" stroke-linecap="round" opacity="0.7"/>
+  <path d="M 412,256 Q 437,256 437,240 Q 437,224 412,224" 
+        stroke="#fff" stroke-width="10" fill="none" stroke-linecap="round" opacity="0.5"/>
+</svg>

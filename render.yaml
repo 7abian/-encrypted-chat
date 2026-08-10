@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: encrypted-chat
+    env: node
+    buildCommand: |
+      cd client && npm install && npm run build && cd ../server && npm install
+    startCommand: cd server && npx tsx src/index.ts
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+    autoDeploy: true

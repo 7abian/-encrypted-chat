@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>加密测试</title><style>body{font-family:monospace;max-width:800px;margin:20px auto;padding:16px;background:#111;color:#0f0;white-space:pre-wrap;font-size:13px;line-height:1.6}</style></head>
+<body><div id="out">运行中...</div>
+<script type="module">
+import { runCryptoTest } from './src/crypto-test.ts'
+const el = document.getElementById('out')
+runCryptoTest().then(result => { el.textContent = result }).catch(e => { el.textContent = 'FATAL: ' + e.message })
+</script></body></html>

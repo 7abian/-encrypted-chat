@@ -1,0 +1,11 @@
+{
+  "name": "encrypted-chat-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node dist-js/index.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
