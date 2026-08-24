@@ -15,6 +15,10 @@ import { notifyNewMessage } from './utils/notification'
 
 type AppMode = 'local' | 'network'
 
+function signalingUrl(): string {
+  return `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
+}
+
 export default function App() {
   const sessionRef = useRef<Session | null>(null)
   const clientRef = useRef<SignalingClient | null>(null)
@@ -22,6 +26,7 @@ export default function App() {
   const sendingRef = useRef(false)
   const fileReceiverRef = useRef<FileReceiver | null>(null)
   const isCreatorRef = useRef(false)
+  const relayHandlerRef = useRef<((data: Uint8Array) => void) | null>(null)
 
   const [sendingFile, setSendingFile] = useState(false)
   const [sendFileProgress, setSendFileProgress] = useState<{ sent: number; total: number } | null>(null)
@@ -234,7 +239,20 @@ export default function App() {
     }
   }, [setPeerTyping])
 
-  const startSession = useCallback((client: SignalingClient) => {
+  const resetSession = useCallback((client: SignalingClient) => {
+    if (relayHandlerRef.current) {
+      client.offMessage(relayHandlerRef.current)
+      relayHandlerRef.current = null
+    }
+    sessionRef.current = null
+    webrtcRef.current?.destroy()
+    webrtcRef.current = null
+    setTransportType('relay')
+  }, [setTransportType])
+
+  const startSession = useCallback((client: SignalingClient, initiate: boolean) => {
+    resetSession(client)
+
     const session = new Session(client, client)
     sessionRef.current = session
     session.onStateChange = (s) => {
@@ -255,9 +273,7 @@ export default function App() {
       }
     }
 
-    session.start().then(() => setMySafetyNumber(session.safetyNumber))
-
-    client.onMessage((data: Uint8Array) => {
+    const relayHandler = (data: Uint8Array) => {
       session.receive(data).then(plain => {
         if (!fileReceiverRef.current?.handleMessage(plain)) {
           addMessage({ text: plain, from: 'peer' })
@@ -267,13 +283,67 @@ export default function App() {
       }).catch(e => {
         addMessage({ text: '[解密失败] ' + (e?.message || String(e)), from: 'peer' })
       })
-    })
-  }, [addMessage, setSessionState, setMySafetyNumber, setPeerSafetyNumber, setPeerVerified, incrementUnread, upgradeToWebRTC])
+    }
+    relayHandlerRef.current = relayHandler
+    client.onMessage(relayHandler)
+
+    if (initiate) {
+      session.start().then(() => setMySafetyNumber(session.safetyNumber))
+    } else {
+      session.prepare().then(() => setMySafetyNumber(session.safetyNumber))
+    }
+  }, [resetSession, addMessage, setSessionState, setMySafetyNumber, setPeerSafetyNumber, setPeerVerified, incrementUnread, upgradeToWebRTC])
+
+  /** 进入房间后的统一设置：记录角色、绑定 peer 事件、初始化握手 */
+  const setupInRoom = useCallback((client: SignalingClient, code: string, role: 'creator' | 'joiner', hasPeer: boolean) => {
+    clientRef.current = client
+    isCreatorRef.current = role === 'creator'
+    setRoomCode(code)
+    setConnectionStep('room_ok')
+
+    // 链式绑定：处理 peer 相关事件（不覆盖 typing/session handler）
+    const prevSignal = client.onSignal
+    client.onSignal = (msg: Record<string, unknown>) => {
+      if (msg.type === 'peer_joined') {
+        if (role === 'creator' && !sessionRef.current?.ratchet) {
+          startSession(client, true)
+          addMessage({ text: '[提示] 消息仅保存在内存中，刷新页面将丢失', from: 'peer' })
+        }
+      } else if (msg.type === 'peer_rejoined') {
+        // 对方刷新后重连：双方重置会话并重新握手
+        startSession(client, role === 'creator')
+        addMessage({ text: '[对方已重新连接，正在重建加密会话...]', from: 'peer' })
+      } else if (msg.type === 'peer_reconnected') {
+        if (role === 'creator' && !sessionRef.current?.ratchet) {
+          startSession(client, true)
+        } else {
+          addMessage({ text: '[对方已重新连接]', from: 'peer' })
+        }
+      } else if (msg.type === 'peer_left') {
+        setSessionState('error')
+        setConnectionStep('')
+        setConnectionState('disconnected')
+        addMessage({ text: '[对方已离开对话，聊天记录已清除]', from: 'peer' })
+        resetSession(client)
+      } else if (msg.type === 'peer_unstable') {
+        addMessage({ text: '[对方连接不稳定...]', from: 'peer' })
+      } else {
+        prevSignal?.(msg)
+      }
+    }
+
+    // 初始握手：创建者等待 peer 后主动发起；加入者立即等待对方 init
+    if (role === 'creator') {
+      if (hasPeer) startSession(client, true)
+    } else {
+      startSession(client, false)
+    }
+  }, [startSession, resetSession, addMessage, setSessionState, setConnectionState])
 
   // ====== 本地模式 ======
   const startLocal = useCallback(() => {
     const t = new BroadcastTransport()
-    startSession(t as unknown as SignalingClient)
+    startSession(t as unknown as SignalingClient, true)
     return () => { t.destroy() }
   }, [startSession])
 
@@ -289,126 +359,58 @@ export default function App() {
   const handleCreateRoom = useCallback(async () => {
     setSetupLoading(true); setSetupError('')
     try {
-      const client = new SignalingClient(
-        `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
-      )
+      const client = new SignalingClient(signalingUrl())
       await client.connect()
       setupClientHooks(client)
       bindTypingEvents(client)
       const code = await client.createRoom()
-      clientRef.current = client
-      isCreatorRef.current = true
-      setRoomCode(code)
+      window.history.replaceState(null, '', '/?room=' + code + '&role=creator')
+      setupInRoom(client, code, 'creator', false)
       setSetupLoading(false)
-      setConnectionStep('room_ok')
-
-      // 链式绑定：不覆盖之前的 onSignal handler（typing + session）
-      const prevSignal = client.onSignal
-      client.onSignal = (msg: Record<string, unknown>) => {
-        if (msg.type === 'peer_joined' || msg.type === 'peer_reconnected') {
-          if (!sessionRef.current?.ratchet) {
-            startSession(client)
-            addMessage({ text: '[提示] 消息仅保存在内存中，刷新页面将丢失', from: 'peer' })
-          }
-        } else if (msg.type === 'peer_left') {
-          setSessionState('error')
-          setConnectionStep('')
-          setConnectionState('disconnected')
-          addMessage({ text: '[对方已离开对话，聊天记录已清除]', from: 'peer' })
-          sessionRef.current = null
-          webrtcRef.current?.destroy()
-          webrtcRef.current = null
-          setTransportType('relay')
-        } else if (msg.type === 'peer_unstable') {
-          addMessage({ text: '[对方连接不稳定...]', from: 'peer' })
-        } else {
-          // 传给之前的 handler（typing 事件等）
-          prevSignal?.(msg)
-        }
-      }
     } catch (e) {
       setSetupError('连接失败：' + (e as Error).message)
       setSetupLoading(false)
     }
-  }, [startSession, setupClientHooks, bindTypingEvents, addMessage, setSessionState, setConnectionState])
+  }, [setupClientHooks, bindTypingEvents, setupInRoom])
 
   // ====== 网络模式：加入房间 ======
   const handleJoinRoom = useCallback(async (code: string) => {
     setSetupLoading(true); setSetupError('')
     try {
-      const client = new SignalingClient(
-        `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
-      )
+      const client = new SignalingClient(signalingUrl())
       await client.connect()
       setupClientHooks(client)
       bindTypingEvents(client)
       await client.joinRoom(code)
-      clientRef.current = client
-      isCreatorRef.current = false
-      setRoomCode(code)
+      window.history.replaceState(null, '', '/?room=' + code + '&role=joiner')
+      setupInRoom(client, code, 'joiner', false)
       setSetupLoading(false)
-      setConnectionStep('room_ok')
-
-      // 链式绑定：不覆盖之前的 onSignal handler
-      const prevSignal = client.onSignal
-      client.onSignal = (msg: Record<string, unknown>) => {
-        if (msg.type === 'peer_left') {
-          setSessionState('error')
-          setConnectionStep('')
-          setConnectionState('disconnected')
-          addMessage({ text: '[对方已离开对话，聊天记录已清除]', from: 'peer' })
-          sessionRef.current = null
-          webrtcRef.current?.destroy()
-          webrtcRef.current = null
-          setTransportType('relay')
-        } else if (msg.type === 'peer_unstable') {
-          addMessage({ text: '[对方连接不稳定...]', from: 'peer' })
-        } else if (msg.type === 'peer_reconnected') {
-          addMessage({ text: '[对方已重新连接]', from: 'peer' })
-        } else {
-          prevSignal?.(msg)
-        }
-      }
-
-      const session = new Session(client, client)
-      sessionRef.current = session
-      session.onStateChange = (s) => {
-        setSessionState(s)
-        if (s === 'connected') {
-          setConnectionStep('connected')
-          setPeerVerified(true)
-          addMessage({ text: '[提示] 消息仅保存在内存中，刷新页面将丢失', from: 'peer' })
-          // X3DH 握手完成 → 尝试升级到 WebRTC P2P
-          setTimeout(() => upgradeToWebRTC(client), 300)
-        }
-      }
-      session.onPeerFound = (peer) => setPeerSafetyNumber(peer.safetyNumber)
-      session.onMessage = (msg) => {
-        addMessage(msg)
-        if (msg.from === 'peer') {
-          notifyNewMessage()
-          if (!document.hasFocus()) incrementUnread()
-        }
-      }
-      session.prepare().then(() => setMySafetyNumber(session.safetyNumber))
-      client.onMessage((data: Uint8Array) => {
-        session.receive(data).then(plain => {
-          if (!fileReceiverRef.current?.handleMessage(plain)) {
-            addMessage({ text: plain, from: 'peer' })
-            notifyNewMessage()
-            if (!document.hasFocus()) incrementUnread()
-          }
-        }).catch(e => {
-          addMessage({ text: '[解密失败] ' + (e?.message || String(e)), from: 'peer' })
-        })
-      })
     } catch (e) {
       setSetupError('加入失败：' + (e as Error).message)
       setSetupLoading(false)
     }
-  }, [startSession, setupClientHooks, bindTypingEvents, addMessage, setSessionState, setConnectionState, setMySafetyNumber, setPeerSafetyNumber, incrementUnread, upgradeToWebRTC])
+  }, [setupClientHooks, bindTypingEvents, setupInRoom])
 
-  // ====== URL 参数 ?room=CODE 自动加入 ======
+  // ====== 网络模式：刷新后重新加入房间 ======
+  const handleRejoinRoom = useCallback(async (code: string, role: 'creator' | 'joiner') => {
+    setSetupLoading(true); setSetupError('')
+    try {
+      const client = new SignalingClient(signalingUrl())
+      await client.connect()
+      setupClientHooks(client)
+      bindTypingEvents(client)
+      const { hasPeer } = await client.rejoinRoom(code)
+      window.history.replaceState(null, '', '/?room=' + code + '&role=' + role)
+      setupInRoom(client, code, role, hasPeer)
+      setSetupLoading(false)
+    } catch (e) {
+      window.history.replaceState(null, '', '/')
+      setSetupError('重连失败：' + (e as Error).message)
+      setSetupLoading(false)
+    }
+  }, [setupClientHooks, bindTypingEvents, setupInRoom])
+
+  // ====== URL 参数 ?room=CODE&role=... 自动加入/重连 ======
   const autoJoinAttempted = useRef(false)
   useEffect(() => {
     if (mode !== 'network' || autoJoinAttempted.current) return
@@ -416,15 +418,24 @@ export default function App() {
     const roomParam = params.get('room')
     if (roomParam && /^\d{6}$/.test(roomParam)) {
       autoJoinAttempted.current = true
-      const timer = setTimeout(() => handleJoinRoom(roomParam), 300)
+      const role = params.get('role')
+      const timer = setTimeout(() => {
+        if (role === 'creator' || role === 'joiner') handleRejoinRoom(roomParam, role)
+        else handleJoinRoom(roomParam)
+      }, 300)
       return () => clearTimeout(timer)
     }
-  }, [mode, handleJoinRoom])
+  }, [mode, handleJoinRoom, handleRejoinRoom])
 
   // ====== 主动断开连接 ======
   const handleDisconnect = useCallback(() => {
     if (!confirm('断开后聊天记录将永久丢失，确认继续？')) {
       return
+    }
+    const client = clientRef.current
+    if (client && relayHandlerRef.current) {
+      client.offMessage(relayHandlerRef.current)
+      relayHandlerRef.current = null
     }
     webrtcRef.current?.destroy()
     webrtcRef.current = null
@@ -434,6 +445,7 @@ export default function App() {
     setTransportType('relay')
     setRoomCode('')
     setConnectionStep('')
+    window.history.replaceState(null, '', '/')
     reset()
     addMessage({ text: '[你已断开连接，聊天记录已清除]', from: 'peer' })
   }, [reset, addMessage])

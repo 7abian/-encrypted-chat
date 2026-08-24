@@ -41,6 +41,8 @@ interface Room {
   disconnectedSlot: number | null
 }
 const rooms = new Map<string, Room>()
+// 每个连接携带的客户端标识（用于刷新后按身份替换旧连接，应对隧道延迟断开）
+const peerClientIds = new WeakMap<WebSocket, string>()
 
 function generateCode(): string {
   let code = ''
@@ -62,6 +64,17 @@ function relay(sender: WebSocket, data: unknown): void {
 function findRoom(ws: WebSocket): Room | undefined {
   for (const [, room] of rooms) {
     if (room.peers.includes(ws)) return room
+  }
+}
+
+/** 移除房间中已彻底断开的 peer，并在 join/rejoin 时复用断线槽位 */
+function pruneClosedPeers(room: Room): void {
+  for (let i = room.peers.length - 1; i >= 0; i--) {
+    if (room.peers[i].readyState === WebSocket.CLOSED) {
+      room.peers.splice(i, 1)
+      if (room.disconnectedSlot === i) room.disconnectedSlot = null
+      else if (room.disconnectedSlot !== null && room.disconnectedSlot > i) room.disconnectedSlot--
+    }
   }
 }
 
@@ -138,6 +151,7 @@ wss.on('connection', (ws: WebSocket) => {
         while (rooms.has(code)) code = generateCode()
         const room: Room = { code, peers: [ws], idleTimer: null, graceTimer: null, disconnectedSlot: null }
         rooms.set(code, room)
+        peerClientIds.set(ws, (msg.clientId as string) || '')
         resetRoomIdle(room)
         ws.send(JSON.stringify({ type: 'room_created', code }))
         console.log(`🏠 房间 ${code} 已创建`)
@@ -145,14 +159,21 @@ wss.on('connection', (ws: WebSocket) => {
       }
       case 'join_room': {
         const code = msg.code as string
-        console.log(`📥 收到 join_room 请求: code=${code}, 当前房间列表: [${[...rooms.keys()].join(',')}]`)
         const room = rooms.get(code)
-        if (!room) { ws.send(JSON.stringify({ type: 'error', message: '房间不存在' })); console.log(`   ❌ 房间 ${code} 不存在`); return }
+        if (!room) { ws.send(JSON.stringify({ type: 'error', message: '房间不存在' })); return }
+        pruneClosedPeers(room)
         if (room.peers.length >= 2 && room.disconnectedSlot === null) {
           ws.send(JSON.stringify({ type: 'error', message: '房间已满' }))
           return
         }
-        room.peers.push(ws)
+        if (room.graceTimer) { clearTimeout(room.graceTimer); room.graceTimer = null }
+        if (room.disconnectedSlot !== null) {
+          room.peers[room.disconnectedSlot] = ws
+          room.disconnectedSlot = null
+        } else {
+          room.peers.push(ws)
+        }
+        peerClientIds.set(ws, (msg.clientId as string) || '')
         resetRoomIdle(room)
         ws.send(JSON.stringify({ type: 'room_joined', code }))
         const other = room.peers.find(p => p !== ws && p.readyState === WebSocket.OPEN)
@@ -162,19 +183,34 @@ wss.on('connection', (ws: WebSocket) => {
       }
       case 'rejoin_room': {
         const code = msg.code as string
+        const clientId = (msg.clientId as string) || ''
         const room = rooms.get(code)
         if (!room) { ws.send(JSON.stringify({ type: 'error', message: '房间不存在' })); return }
+        pruneClosedPeers(room)
         if (room.graceTimer) { clearTimeout(room.graceTimer); room.graceTimer = null }
-        if (room.disconnectedSlot !== null) {
+        // 优先按 clientId 替换旧连接（应对隧道延迟断开、旧连接仍 open 的情况）
+        const sameIdx = clientId
+          ? room.peers.findIndex(p => p !== ws && peerClientIds.get(p) === clientId)
+          : -1
+        if (sameIdx !== -1) {
+          room.peers[sameIdx] = ws
+          room.disconnectedSlot = null
+        } else if (room.disconnectedSlot !== null) {
           room.peers[room.disconnectedSlot] = ws
           room.disconnectedSlot = null
         } else {
-          room.peers.push(ws)
+          const closingIdx = room.peers.findIndex(p => p.readyState !== WebSocket.OPEN)
+          if (closingIdx !== -1) room.peers[closingIdx] = ws
+          else if (room.peers.length < 2) room.peers.push(ws)
+          else room.peers[0] = ws
         }
+        peerClientIds.set(ws, clientId)
         resetRoomIdle(room)
-        ws.send(JSON.stringify({ type: 'room_joined', code }))
         const other = room.peers.find(p => p !== ws && p.readyState === WebSocket.OPEN)
-        if (other) other.send(JSON.stringify({ type: 'peer_reconnected' }))
+        ws.send(JSON.stringify({ type: 'room_joined', code, hasPeer: !!other }))
+        if (other) {
+          other.send(JSON.stringify({ type: msg.fullReset ? 'peer_rejoined' : 'peer_reconnected' }))
+        }
         console.log(`🔄 重连房间 ${code}`)
         break
       }

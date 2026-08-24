@@ -36,6 +36,20 @@ function hexToUint8(hex: string): Uint8Array {
   return bytes
 }
 
+/** 每个标签页持久的客户端标识，刷新后保持不变，供服务端匹配旧连接 */
+function persistentClientId(): string {
+  try {
+    let id = sessionStorage.getItem('chat_client_id')
+    if (!id) {
+      id = Math.random().toString(36).slice(2) + Date.now().toString(36)
+      sessionStorage.setItem('chat_client_id', id)
+    }
+    return id
+  } catch {
+    return Math.random().toString(36).slice(2)
+  }
+}
+
 export class SignalingClient implements SignalIO {
   private ws: WebSocket | null = null
   private url: string
@@ -62,9 +76,12 @@ export class SignalingClient implements SignalIO {
 
   state: SignalingState = 'disconnected'
   roomCode = ''
+  /** 刷新后保持不变，服务端据此替换旧连接 */
+  readonly clientId: string
 
   constructor(url: string) {
     this.url = url
+    this.clientId = persistentClientId()
   }
 
   connect(): Promise<void> {
@@ -236,7 +253,7 @@ export class SignalingClient implements SignalIO {
         await this._connect()
         if (this.roomCode) {
           this.waitForRejoinResult()
-          this._send({ type: 'rejoin_room', code: this.roomCode })
+          this._send({ type: 'rejoin_room', code: this.roomCode, clientId: this.clientId })
         } else {
           this.onReconnected?.()
         }
@@ -282,7 +299,7 @@ export class SignalingClient implements SignalIO {
       this._originalOnSignal = this.onSignal
       const origHandler = this.onSignal
       this.onSignal = (msg) => { handler(msg); origHandler?.(msg) }
-      this._send({ type: 'create_room' })
+      this._send({ type: 'create_room', clientId: this.clientId })
     })
   }
 
@@ -305,7 +322,29 @@ export class SignalingClient implements SignalIO {
       this._originalOnSignal = this.onSignal
       const origHandler = this.onSignal
       this.onSignal = (msg) => { handler(msg); origHandler?.(msg) }
-      this._send({ type: 'join_room', code })
+      this._send({ type: 'join_room', code, clientId: this.clientId })
+    })
+  }
+
+  /** 刷新后重新加入已有房间（fullReset 通知对方重建加密会话） */
+  rejoinRoom(code: string): Promise<{ hasPeer: boolean }> {
+    return new Promise((resolve, reject) => {
+      const handler = (msg: Record<string, unknown>) => {
+        if (msg.type === 'room_joined') {
+          this.roomCode = code
+          this.setState('in_room')
+          this.onSignal = this._originalOnSignal
+          this.resetIdleTimer()
+          resolve({ hasPeer: Boolean(msg.hasPeer) })
+        } else if (msg.type === 'error') {
+          this.onSignal = this._originalOnSignal
+          reject(new Error(msg.message as string))
+        }
+      }
+      this._originalOnSignal = this.onSignal
+      const origHandler = this.onSignal
+      this.onSignal = (msg) => { handler(msg); origHandler?.(msg) }
+      this._send({ type: 'rejoin_room', code, fullReset: true, clientId: this.clientId })
     })
   }
 
